@@ -22,6 +22,7 @@ import {
   type Medidas,
 } from './constants/etiquetas'
 import { TipoConexion, TipoNodo, type Grafo, type Nodo, type Posicion } from './dominio'
+import { desenredar } from './desenredar'
 import { hashUnitario } from './hash'
 
 const DIMENSIONES = 2
@@ -130,7 +131,20 @@ function ubicarConectadas(
     .force('pantalla', dentroDeLaPantalla)
     .stop()
     .tick(ticks)
-  return nodosSimulacion.map(({ id, x = 0, y = 0 }) => {
+  // Las fuerzas no saben de cruces: después, que ninguna línea cruce a otra si se puede (`desenredar.ts`, 2026-12-10).
+  const lugares = nodosSimulacion.map((nodo) => ({
+    id: nodo.id,
+    punto: { x: nodo.x ?? 0, y: nodo.y ?? 0 },
+    radio: radioDe(nodo),
+  }))
+  const desenredadas = desenredar(lugares, grafo.conexiones, {
+    minX: -mitadAncho,
+    maxX: mitadAncho,
+    minY: -mitadAlto,
+    maxY: mitadAlto,
+  })
+  return lugares.map(({ id, punto }) => {
+    const { x, y } = desenredadas.get(id) ?? punto
     const altura = ALTURA_OJOS + y / aspecto
     return [id, enCilindro(centro + x / radio, altura, radio)] as const
   })
