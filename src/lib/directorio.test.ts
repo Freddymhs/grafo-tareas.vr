@@ -60,6 +60,12 @@ describe('rotuloFantasma — de qué proyecto viene un nodo atenuado', () => {
     expect(rotuloFantasma('p-mac', 'p-sag', directorio)).toBe('Mac Mini · Mis máquinas · archivado')
   })
 
+  it('del mismo espacio que el proyecto de referencia, el rótulo no repite el espacio', () => {
+    expect(rotuloFantasma('p-mac', 'p-tp', directorio)).toBe('Mac Mini · archivado')
+    expect(rotuloFantasma('p-tp', 'p-mac', directorio)).toBe('ThinkPad')
+    expect(rotuloFantasma('p-sag', 'p-tp', directorio)).toBe('SAG · SIGSA')
+  })
+
   it('un id desconocido es «otro proyecto»', () => {
     expect(rotuloFantasma('p-nadie', 'p-sag', directorio)).toBe(NOMBRE_OTRO_PROYECTO)
   })

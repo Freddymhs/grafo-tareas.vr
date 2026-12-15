@@ -34,6 +34,10 @@ export interface Linea {
 
 /** Cuánto pesa un cruce frente al largo de las líneas (m): un cruce vale lo que diez metros de línea de más. */
 export const PESO_CRUCE = 10
+/** Una línea que pasa sobre la celda de otro nodo le tapa la etiqueta: se lee tan mal como un cruce. */
+export const PESO_TAPADA = PESO_CRUCE
+/** Qué parte del radio de una celda cuenta como «encima»: rozar el borde no tapa el texto. */
+const FRACCION_TAPADA = 0.8
 /** A cuántos vecinos más cercanos (de su misma celda) se les ofrece el cambio; con pocos nodos son todos. */
 export const VECINOS_A_PROBAR = 16
 /** Tope de vueltas: cada una recorre todos los nodos; casi siempre termina antes por no mejorar. */
@@ -79,6 +83,20 @@ export function seCruzan(a: Punto, b: Punto, c: Punto, d: Punto): boolean {
     orientacion(c, d, a) * orientacion(c, d, b) < 0 &&
     orientacion(a, b, c) * orientacion(a, b, d) < 0
   )
+}
+
+/** Qué tan cerca pasa el segmento a-b del punto `p` (m). */
+function distanciaASegmento(p: Punto, a: Punto, b: Punto): number {
+  const [dx, dy] = [b.x - a.x, b.y - a.y]
+  const cuadrado = dx * dx + dy * dy
+  const avance = cuadrado === 0 ? 0 : ((p.x - a.x) * dx + (p.y - a.y) * dy) / cuadrado
+  const t = Math.min(1, Math.max(0, avance))
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
+}
+
+/** La línea a-b pasa sobre la celda (círculo de `radio`) centrada en `centro`. */
+export function tapa(a: Punto, b: Punto, centro: Punto, radio: number): boolean {
+  return distanciaASegmento(centro, a, b) < radio * FRACCION_TAPADA
 }
 
 interface Arista {
@@ -130,23 +148,61 @@ export function contarCruces(
   )
 }
 
+/** Cuántos nodos (de `candidatos`, sin sus propios extremos) tienen la celda bajo la línea `arista`. */
+function cuantosTapa(
+  arista: Arista,
+  candidatos: Iterable<string>,
+  puntos: ReadonlyMap<string, Punto>,
+  radios: ReadonlyMap<string, number>,
+): number {
+  const [desde, hasta] = [puntos.get(arista.origenId), puntos.get(arista.destinoId)]
+  if (!desde || !hasta) return 0
+  return [...candidatos].filter((id) => {
+    const [centro, radio] = [puntos.get(id), radios.get(id)]
+    return (
+      id !== arista.origenId &&
+      id !== arista.destinoId &&
+      centro !== undefined &&
+      radio !== undefined &&
+      tapa(desde, hasta, centro, radio)
+    )
+  }).length
+}
+
+/** Cuántas veces una línea pasa sobre la celda de un nodo que no es suyo. */
+export function contarTapadas(
+  posiciones: ReadonlyMap<string, Punto>,
+  radios: ReadonlyMap<string, number>,
+  lineas: readonly Linea[],
+): number {
+  return aristasDe(lineas, new Set(posiciones.keys())).reduce(
+    (suma, arista) => suma + cuantosTapa(arista, posiciones.keys(), posiciones, radios),
+    0,
+  )
+}
+
 const largo = (a: Arista, puntos: ReadonlyMap<string, Punto>) => {
   const [desde, hasta] = [puntos.get(a.origenId), puntos.get(a.destinoId)]
   return desde && hasta ? Math.hypot(desde.x - hasta.x, desde.y - hasta.y) : 0
 }
 
 /**
- * El costo de las líneas `tocadas` frente a todas: sus cruces (cada par una sola vez) por `PESO_CRUCE`, más su largo.
- * Solo estas líneas cambian al intercambiar dos nodos, así que comparar este costo antes y después basta.
+ * El costo de las líneas `tocadas` frente a todas: sus cruces (cada par una sola vez) por `PESO_CRUCE`, las celdas que
+ * tapan (o que les tapan a los `movidos`) por `PESO_TAPADA`, más su largo. Solo estas líneas y estos nodos cambian al
+ * mover algo, así que comparar este costo antes y después basta.
  */
 function costoDe(
   tocadas: readonly number[],
   aristas: readonly Arista[],
   puntos: ReadonlyMap<string, Punto>,
   gasto: Gasto,
+  radios: ReadonlyMap<string, number>,
+  movidos: readonly string[],
 ): number {
   // Estado compartido a propósito: es la cuenta del presupuesto de toda la búsqueda.
-  gasto.pruebas += tocadas.length * aristas.length
+  gasto.pruebas +=
+    tocadas.length * (aristas.length + radios.size) +
+    (aristas.length - tocadas.length) * movidos.length
   const tocadasSet = new Set(tocadas)
   const cruces = tocadas.reduce(
     (suma, i) =>
@@ -157,7 +213,30 @@ function costoDe(
     0,
   )
   const largos = tocadas.reduce((suma, i) => suma + largo(aristas[i], puntos), 0)
-  return cruces * PESO_CRUCE + largos
+  // Una línea tocada tapa a cualquiera; una que no se tocó solo puede tapar a los nodos que se movieron.
+  const tapadas = aristas.reduce(
+    (suma, arista, i) =>
+      suma + cuantosTapa(arista, tocadasSet.has(i) ? radios.keys() : movidos, puntos, radios),
+    0,
+  )
+  return cruces * PESO_CRUCE + tapadas * PESO_TAPADA + largos
+}
+
+/**
+ * Lo que cuesta dejar `nodo` donde está en `puntos` (los demás ya colocados): sus cruces, lo que tapa y es tapado, y el
+ * largo de sus líneas. Sirve para elegir entre lugares candidatos de un nodo que llega a un mapa ya acomodado.
+ */
+export function costoDeNodo(
+  nodo: string,
+  puntos: ReadonlyMap<string, Punto>,
+  radios: ReadonlyMap<string, number>,
+  lineas: readonly Linea[],
+): number {
+  const aristas = aristasDe(lineas, new Set(puntos.keys()))
+  const propias = aristas.flatMap((a, i) =>
+    a.origenId === nodo || a.destinoId === nodo ? [i] : [],
+  )
+  return costoDe(propias, aristas, puntos, { pruebas: 0 }, radios, [nodo])
 }
 
 interface Gasto {
@@ -240,6 +319,12 @@ export function desenredar(
   })
   const todas = aristas.map((_, i) => i)
   const gasto: Gasto = { pruebas: 0 }
+  const radios = new Map(lugares.map(({ id, radio }) => [id, radio] as const))
+  const costo = (
+    tocadas: readonly number[],
+    puntos: ReadonlyMap<string, Punto>,
+    movidos: readonly string[] = [],
+  ) => costoDe(tocadas, aristas, puntos, gasto, radios, movidos)
   const sobra = () => gasto.pruebas < PRESUPUESTO_PRUEBAS
   const ordenados = lugares.toSorted((a, b) => a.id.localeCompare(b.id))
 
@@ -251,12 +336,13 @@ export function desenredar(
       const propias = tocan.get(nodo.id) ?? []
       const pruebas = candidatos(nodo, ordenados, puntos).map((otro) => {
         const tocadas = [...new Set([...propias, ...(tocan.get(otro.id) ?? [])])]
-        const antes = costoDe(tocadas, aristas, puntos, gasto)
+        const movidos = [nodo.id, otro.id]
+        const antes = costo(tocadas, puntos, movidos)
         const [mio, suyo] = [puntos.get(nodo.id), puntos.get(otro.id)]
         if (!mio || !suyo) return { otro, ganancia: 0 }
         puntos.set(nodo.id, suyo)
         puntos.set(otro.id, mio)
-        const despues = costoDe(tocadas, aristas, puntos, gasto)
+        const despues = costo(tocadas, puntos, movidos)
         puntos.set(nodo.id, mio)
         puntos.set(otro.id, suyo)
         return { otro, ganancia: antes - despues }
@@ -299,7 +385,7 @@ export function desenredar(
       const propias = tocan.get(nodo.id) ?? []
       const actual = puntos.get(nodo.id)
       if (!actual || propias.length === 0) return false
-      const antes = costoDe(propias, aristas, puntos, gasto)
+      const antes = costo(propias, puntos, [nodo.id])
       const pruebas = PASOS_EN_RADIOS.flatMap((paso) =>
         DIRECCIONES.map(([dx, dy]) => ({
           x: actual.x + dx * paso * nodo.radio,
@@ -309,7 +395,7 @@ export function desenredar(
         .filter((destino) => cabe(nodo, destino))
         .map((destino) => {
           puntos.set(nodo.id, destino)
-          const ganancia = antes - costoDe(propias, aristas, puntos, gasto)
+          const ganancia = antes - costo(propias, puntos, [nodo.id])
           puntos.set(nodo.id, actual)
           return { destino, ganancia }
         })
@@ -334,19 +420,21 @@ export function desenredar(
     (actual, semilla) => {
       if (!sobra()) return actual
       const candidato = descender(sacudir(actual.puntos, ordenados, semilla))
-      const costo = costoDe(todas, aristas, candidato, gasto)
-      return costo < actual.costo - MEJORA_MINIMA ? { puntos: candidato, costo } : actual
+      const costoCandidato = costo(todas, candidato)
+      return costoCandidato < actual.costo - MEJORA_MINIMA
+        ? { puntos: candidato, costo: costoCandidato }
+        : actual
     },
-    { puntos: primero, costo: costoDe(todas, aristas, primero, gasto) },
+    { puntos: primero, costo: costo(todas, primero) },
   )
   /** Alterna mover a lugares libres y volver a intercambiar, mientras eso siga bajando el costo. */
   const alternar = (actual: Solucion, ronda: number): Solucion => {
     const puntos = descender(afinar(actual.puntos))
-    const costo = costoDe(todas, aristas, puntos, gasto)
-    return costo < actual.costo - MEJORA_MINIMA && ronda < RONDAS_MAXIMAS
-      ? alternar({ puntos, costo }, ronda + 1)
-      : costo < actual.costo - MEJORA_MINIMA
-        ? { puntos, costo }
+    const costoNuevo = costo(todas, puntos)
+    return costoNuevo < actual.costo - MEJORA_MINIMA && ronda < RONDAS_MAXIMAS
+      ? alternar({ puntos, costo: costoNuevo }, ronda + 1)
+      : costoNuevo < actual.costo - MEJORA_MINIMA
+        ? { puntos, costo: costoNuevo }
         : actual
   }
   return alternar(mejor, 1).puntos

@@ -22,10 +22,17 @@ import {
   type Medidas,
 } from './constants/etiquetas'
 import { TipoConexion, TipoNodo, type Grafo, type Nodo, type Posicion } from './dominio'
-import { desenredar } from './desenredar'
+import { costoDeNodo, desenredar, type Punto } from './desenredar'
 import { hashUnitario } from './hash'
+import { cajasDeZonas, cantidadDeZonas, detectarZonas } from './zonas'
 
 const DIMENSIONES = 2
+/** Debajo de esto el grafo se lee de un vistazo y las fuerzas bastan (Perfiles, 39 nodos, y Meta Quest, 12, se ven bien). */
+export const NODOS_MINIMOS_PARA_ZONAS = 40
+/** Lo que tira cada nodo hacia el centro de su zona, frente a ~1 de un enlace normal. */
+const FUERZA_ZONA = 0.15
+/** Cuánto del rectángulo de su zona ocupan los nodos al partir. */
+const LLENADO_INICIAL_ZONA = 0.5
 export const TICKS_LAYOUT = 400
 /** Lo que una rama tira de sus tarjetas, frente a ~1 de un enlace normal. */
 const FUERZA_RAMA = 0.02
@@ -65,7 +72,7 @@ function conConexion(grafo: Grafo): ReadonlySet<string> {
   return new Set(grafo.conexiones.flatMap(({ origenId, destinoId }) => [origenId, destinoId]))
 }
 
-const radioDeCelda = (tipo: string | undefined, celda: Medidas) =>
+export const radioDeCelda = (tipo: string | undefined, celda: Medidas) =>
   (tipo === TipoNodo.HISTORIA ? CELDA_HU.ancho : celda.ancho) / 2
 
 /**
@@ -80,6 +87,7 @@ function ubicarConectadas(
   ticks: number,
   centro: number,
   celda: Medidas,
+  conZonas: boolean,
 ): ReadonlyArray<readonly [string, Posicion]> {
   // Las celdas son anchas y bajas: la altura se estira por este factor y el choque se calcula con círculos.
   const aspecto = celda.ancho / celda.alto
@@ -91,13 +99,34 @@ function ubicarConectadas(
   })
   const mitadAncho = (arco * radio) / 2
   const mitadAlto = ALTO_MEDIO * aspecto
+  // Las zonas (`zonas.ts`): en un grafo grande, lo que pertenece a lo mismo parte junto y se queda cerca.
+  const zonas =
+    conZonas && ids.size >= NODOS_MINIMOS_PARA_ZONAS
+      ? detectarZonas([...ids], grafo.conexiones)
+      : undefined
+  const cajas =
+    zonas && cantidadDeZonas(zonas) > 1
+      ? cajasDeZonas(zonas, grafo.conexiones, {
+          minX: -mitadAncho,
+          maxX: mitadAncho,
+          minY: -mitadAlto,
+          maxY: mitadAlto,
+        })
+      : undefined
+  const cajaDe = (id: string) => cajas?.get(zonas?.get(id) ?? -1)
   // d3 escribe x/y en estos objetos: son copias que nacen y mueren acá, el grafo de entrada no se toca. Arrancan
-  // repartidas por toda la pantalla (fijo por id), no apiladas en el centro.
-  const nodosSimulacion: NodoSimulacion[] = [...ids].map((id) => ({
-    id,
-    x: (2 * hashUnitario(id, 'u') - 1) * mitadAncho * 0.9,
-    y: (2 * hashUnitario(id, 'v') - 1) * mitadAlto * 0.9,
-  }))
+  // repartidas (fijo por id): por toda la pantalla, o dentro de la caja de su zona.
+  const arranque = (id: string) => {
+    const caja = cajaDe(id)
+    const [u, v] = [2 * hashUnitario(id, 'u') - 1, 2 * hashUnitario(id, 'v') - 1]
+    if (!caja) return { x: u * mitadAncho * 0.9, y: v * mitadAlto * 0.9 }
+    const [medioAncho, medioAlto] = [(caja.maxX - caja.minX) / 2, (caja.maxY - caja.minY) / 2]
+    return {
+      x: (caja.minX + caja.maxX) / 2 + u * medioAncho * LLENADO_INICIAL_ZONA,
+      y: (caja.minY + caja.maxY) / 2 + v * medioAlto * LLENADO_INICIAL_ZONA,
+    }
+  }
+  const nodosSimulacion: NodoSimulacion[] = [...ids].map((id) => ({ id, ...arranque(id) }))
   const enlaces = grafo.conexiones.map(({ origenId, destinoId, tipo }) => ({
     source: origenId,
     target: destinoId,
@@ -118,6 +147,14 @@ function ubicarConectadas(
       nodo.vx = acotar(x + vx, -mitadAncho + margen, mitadAncho - margen) - x
       nodo.vy = acotar(y + vy, -mitadAlto + margen, mitadAlto - margen) - y
     })
+  const haciaSuZona: FuerzaPropia = (alfa) =>
+    nodosSimulacion.forEach((nodo) => {
+      const caja = cajaDe(nodo.id)
+      if (!caja) return
+      const { x = 0, y = 0, vx = 0, vy = 0 } = nodo
+      nodo.vx = vx + ((caja.minX + caja.maxX) / 2 - x) * FUERZA_ZONA * alfa
+      nodo.vy = vy + ((caja.minY + caja.maxY) / 2 - y) * FUERZA_ZONA * alfa
+    })
   forceSimulation(nodosSimulacion, DIMENSIONES)
     .force(
       'enlace',
@@ -128,6 +165,7 @@ function ubicarConectadas(
     )
     .force('carga', forceManyBody().strength(CARGA).distanceMax(ALCANCE_CARGA))
     .force('choque', forceCollide().radius(radioDe).iterations(VUELTAS_CHOQUE))
+    .force('zona', haciaSuZona)
     .force('pantalla', dentroDeLaPantalla)
     .stop()
     .tick(ticks)
@@ -272,6 +310,7 @@ export function calcularLayout(
   abertura: number = VUELTA,
   lineas: number = LINEAS_MINIMAS,
   ticks: number = TICKS_LAYOUT,
+  conZonas: boolean = true,
 ): ReadonlyMap<string, Posicion> {
   const { celda } = medidasEtiqueta(lineas)
   const conectadas = conConexion(grafo)
@@ -286,7 +325,16 @@ export function calcularLayout(
   const centroSueltas = vueltaCompleta ? Math.PI : abertura / 2 - arcoSueltas / 2
   const ubicadas =
     conectadas.size > 0
-      ? ubicarConectadas(grafo, conectadas, arcoConectadas, radio, ticks, centroConectadas, celda)
+      ? ubicarConectadas(
+          grafo,
+          conectadas,
+          arcoConectadas,
+          radio,
+          ticks,
+          centroConectadas,
+          celda,
+          conZonas,
+        )
       : []
   return new Map([...ubicadas, ...ubicarSueltas(sueltas, arcoSueltas, radio, centroSueltas, celda)])
 }
@@ -295,11 +343,32 @@ export function calcularLayout(
 const TICKS_SEPARAR = 200
 /** Lo que llega se queda cerca de sus vecinos, pero el choque manda. */
 const FUERZA_HACIA_VECINOS = 0.3
+/** A cuántas «distancias de contacto» del vecino se prueban lugares: pegado, y cada vez más lejos. */
+export const ANILLOS = [1.1, 1.5, 2, 2.6, 3.4, 4.4, 5.6, 7, 9, 12]
+const LUGARES_POR_ANILLO = 24
+/** Dos celdas pueden rozarse esto (m) al elegir un lugar: el choque de d3 también deja roces. */
+export const ROCE_PERMITIDO = 0.01
+/** Una mudanza solo vale si baja el costo más que esto: menos es ruido de coma flotante. */
+export const MEJORA_MINIMA_DE_LUGAR = 1e-9
+/** Cuántas veces se revisa el lugar de cada nodo nuevo, ya con los demás nuevos puestos. */
+const VUELTAS_DE_REVISION = 2
+
+export const lugaresAlrededor = (centro: Punto, distancia: number): readonly Punto[] =>
+  Array.from({ length: LUGARES_POR_ANILLO }, (_, i) => {
+    const angulo = (VUELTA * i) / LUGARES_POR_ANILLO
+    return {
+      x: centro.x + distancia * Math.cos(angulo),
+      y: centro.y + distancia * Math.sin(angulo),
+    }
+  })
 
 /**
  * Lo que llega a una página ya acomodada —un nodo nuevo, o una invitada que vive en otra página (las hijas de una tarjeta
- * de «Sin HU»)— parte de donde lo dejó `ubicarFaltantes` y se separa con el mismo choque de celdas del acomodo, sin
- * mover lo guardado (fijo en d3). Sin esto, quince hijas de una misma madre caían una encima de otra.
+ * de «Sin HU», los nodos atenuados de otra pestaña)— parte de donde lo dejó `ubicarFaltantes` y se separa con el mismo
+ * choque de celdas del acomodo, sin mover lo guardado (fijo en d3). Sin esto, quince hijas de una misma madre caían una
+ * encima de otra. Después se REVISA mirando las líneas: cada nodo nuevo prueba lugares libres alrededor de sus vecinos y se
+ * muda a uno solo si cuesta menos (`costoDeNodo`: cruces, celdas tapadas y largo). Nunca queda peor que tras el choque, y
+ * una invitada con dos vecinos lejanos ya no cae en el medio de todo.
  */
 export function separarNuevas(
   grafo: Grafo,
@@ -312,6 +381,7 @@ export function separarNuevas(
   const { celda } = medidasEtiqueta(lineas)
   const aspecto = celda.ancho / celda.alto
   const mitadAlto = ALTO_MEDIO * aspecto
+  const mitadAncho = Math.PI * radio
   const tipoDe = new Map(grafo.nodos.map(({ id, tipo }) => [id, tipo]))
   const aPantalla = (p: Posicion) => ({ x: anguloDe(p) * radio, y: (p.y - ALTURA_OJOS) * aspecto })
   // d3 escribe x/y en estos objetos: son copias. Lo guardado lleva fx/fy: no se mueve.
@@ -347,9 +417,63 @@ export function separarNuevas(
     .force('banda', enLaBanda)
     .stop()
     .tick(TICKS_SEPARAR)
-  return new Map(
-    nodosSimulacion
+
+  const radios = new Map(grafo.nodos.map(({ id }) => [id, radioDe({ id })] as const))
+  const vecinos = new Map<string, string[]>()
+  grafo.conexiones.forEach(({ origenId, destinoId }) => {
+    vecinos.set(origenId, [...(vecinos.get(origenId) ?? []), destinoId])
+    vecinos.set(destinoId, [...(vecinos.get(destinoId) ?? []), origenId])
+  })
+  /** Dónde queda `id` si se muda al lugar libre más barato junto a sus vecinos; si ninguno mejora, donde está. */
+  const revisarLugar = (id: string, puntos: ReadonlyMap<string, Punto>): Punto => {
+    const actual = puntos.get(id)
+    if (!actual) return { x: 0, y: 0 }
+    const puestos = (vecinos.get(id) ?? []).flatMap((vecino) => {
+      const punto = puntos.get(vecino)
+      return punto ? [{ vecino, punto }] : []
+    })
+    const mio = radios.get(id) ?? 0
+    const libre = (lugar: Punto) =>
+      Math.abs(lugar.y) <= mitadAlto - mio &&
+      Math.abs(lugar.x) <= mitadAncho - mio &&
+      [...puntos].every(
+        ([otro, punto]) =>
+          otro === id ||
+          Math.hypot(lugar.x - punto.x, lugar.y - punto.y) >=
+            mio + (radios.get(otro) ?? 0) - ROCE_PERMITIDO,
+      )
+    const costoEn = (lugar: Punto) =>
+      costoDeNodo(id, new Map(puntos).set(id, lugar), radios, grafo.conexiones)
+    const candidatos = puestos
+      .flatMap(({ vecino, punto }) =>
+        ANILLOS.flatMap((anillo) =>
+          lugaresAlrededor(punto, anillo * (mio + (radios.get(vecino) ?? 0))),
+        ),
+      )
+      .filter(libre)
+    return candidatos.reduce(
+      (mejor, lugar) => {
+        const costo = costoEn(lugar)
+        return costo < mejor.costo - MEJORA_MINIMA_DE_LUGAR ? { lugar, costo } : mejor
+      },
+      { lugar: actual, costo: costoEn(actual) },
+    ).lugar
+  }
+  const ids = [...nuevas.keys()].toSorted()
+  const despuesDelChoque = new Map([
+    ...[...fijas].map(([id, p]) => [id, aPantalla(p)] as const),
+    ...nodosSimulacion
       .filter(({ id }) => nuevas.has(id))
-      .map(({ id, x = 0, y = 0 }) => [id, enCilindro(x / radio, ALTURA_OJOS + y / aspecto, radio)]),
+      .map(({ id, x = 0, y = 0 }) => [id, { x, y }] as const),
+  ])
+  const revisados = Array.from({ length: VUELTAS_DE_REVISION }).reduce<ReadonlyMap<string, Punto>>(
+    (puntos) => ids.reduce((acum, id) => new Map(acum).set(id, revisarLugar(id, acum)), puntos),
+    despuesDelChoque,
+  )
+  return new Map(
+    ids.map((id) => {
+      const { x, y } = revisados.get(id) ?? { x: 0, y: 0 }
+      return [id, enCilindro(x / radio, ALTURA_OJOS + y / aspecto, radio)] as const
+    }),
   )
 }

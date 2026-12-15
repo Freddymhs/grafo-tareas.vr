@@ -29,12 +29,19 @@ import { posicionesAGuardar } from '../lib/posiciones-a-guardar'
 import { Cara, TipoNodo, type Grafo, type Nodo, type Posicion } from '../lib/dominio'
 import { useEstadoVr } from '../lib/estado-vr'
 import {
+  NODOS_MINIMOS_PARA_ZONAS,
   RADIO_PANORAMA,
   aberturaPara,
   lineasPara,
   lineasQueCaben,
   separarNuevas,
 } from '../lib/layout'
+import {
+  almacenDelNavegador,
+  huellaDelAcomodo,
+  leerEvaluados,
+  marcarEvaluados,
+} from '../lib/acomodo-evaluado'
 import {
   caraVisible,
   grafoDePagina,
@@ -45,10 +52,13 @@ import {
   sinPadre,
 } from '../lib/paginas'
 import { marcasDelPlan, vistaDelPlan, type MarcaDelPlan } from '../lib/plan'
+import { hayCrucesPropios, nodosMovidos } from '../lib/reparar'
+import type { PedidoReparacion } from '../lib/reparar.worker'
 import { ubicarFaltantes } from '../lib/ubicar'
 import { useAlcanceVr } from './useAlcanceVr'
 import { useDirectorioVr } from './useDirectorioVr'
 import { useLayout } from './useLayout'
+import { useReparacion } from './useReparacion'
 
 export interface PaginaVisible {
   readonly titulo: string
@@ -250,7 +260,7 @@ export function useMapaApi(reordenar = false, radio = RADIO_PANORAMA): EstadoMap
     abertura,
     lineasPorEspacio,
   )
-  const ubicacion = useMemo(() => {
+  const ubicacionBase = useMemo(() => {
     if (!grafoPagina) return null
     // Un acomodo nuevo usa las líneas que da el espacio.
     if (sinAcomodo)
@@ -264,6 +274,59 @@ export function useMapaApi(reordenar = false, radio = RADIO_PANORAMA): EstadoMap
     const lineas = lineasQueCaben([...posiciones.values()], lineasPorEspacio, radio)
     return { posiciones, nuevas: separadas, lineas }
   }, [grafoPagina, guardadas, sinAcomodo, layout, abertura, radio, lineasPorEspacio])
+  // Siempre que se carga una página —venga el nodo de donde venga— ninguna línea propia queda cruzando a otra. Solo si
+  // hay un cruce se manda a reparar (en un Worker); si no, no cuesta nada.
+  const propios = useMemo(
+    () =>
+      new Set((grafoPagina?.nodos ?? []).filter(({ fantasma }) => !fantasma).map(({ id }) => id)),
+    [grafoPagina],
+  )
+  // Una pestaña grande con cruces también se prueba con el acomodo de zonas, una vez por estado (`acomodo-evaluado.ts`).
+  const huellaCargada = useMemo(
+    () =>
+      grafoPagina && ubicacionBase
+        ? huellaDelAcomodo(grafoPagina, ubicacionBase.posiciones, propios)
+        : null,
+    [grafoPagina, ubicacionBase, propios],
+  )
+  const pedidoReparacion = useMemo<PedidoReparacion | null>(() => {
+    if (!grafoPagina || !ubicacionBase) return null
+    if (!hayCrucesPropios(grafoPagina, ubicacionBase.posiciones, propios, radio, lineasPorEspacio))
+      return null
+    const reacomodar =
+      huellaCargada !== null &&
+      propios.size >= NODOS_MINIMOS_PARA_ZONAS &&
+      !leerEvaluados(almacenDelNavegador()).includes(huellaCargada)
+    return {
+      grafo: grafoPagina,
+      posiciones: [...ubicacionBase.posiciones],
+      propios: [...propios],
+      radio,
+      abertura,
+      lineas: lineasPorEspacio,
+      reacomodar,
+    }
+  }, [grafoPagina, ubicacionBase, propios, radio, abertura, lineasPorEspacio, huellaCargada])
+  const reparacion = useReparacion(pedidoReparacion)
+  useEffect(() => {
+    if (!grafoPagina || !huellaCargada || !pedidoReparacion?.reacomodar) return
+    if (reparacion.pendiente || !reparacion.posiciones) return
+    const huellaFinal = huellaDelAcomodo(grafoPagina, reparacion.posiciones, propios)
+    marcarEvaluados(almacenDelNavegador(), [huellaCargada, huellaFinal])
+  }, [grafoPagina, huellaCargada, pedidoReparacion, reparacion, propios])
+  const ubicacion = useMemo(() => {
+    if (!ubicacionBase || !pedidoReparacion) return ubicacionBase
+    if (reparacion.pendiente) return null
+    // Si el Worker falló, el mapa se ve con las posiciones sin reparar.
+    if (!reparacion.posiciones) return ubicacionBase
+    const { posiciones: reparadas } = reparacion
+    const cambiadas = nodosMovidos(ubicacionBase.posiciones, reparadas, propios)
+    // Se guardan lo nuevo y los propios que la reparación movió (los atenuados no se guardan nunca).
+    const nuevas = new Map(
+      [...reparadas].filter(([id]) => ubicacionBase.nuevas.has(id) || cambiadas.has(id)),
+    )
+    return { posiciones: reparadas, nuevas, lineas: ubicacionBase.lineas }
+  }, [ubicacionBase, pedidoReparacion, reparacion, propios])
   const historia = pagina?.historiaId ?? null
   const posicionesVista = useMemo(
     () => (ubicacion ? abrirHaciaLosBordes(centrarEn(ubicacion.posiciones, historia)) : null),

@@ -15,6 +15,7 @@ import {
   separarNuevas,
   textosQueSePisan,
 } from './layout'
+import { contarCruces, contarTapadas } from './desenredar'
 import { generarGrafo } from './sintetico'
 
 const grafo = generarGrafo({ nodos: NODOS_PRUEBA, semilla: SEMILLA_PRUEBA })
@@ -266,6 +267,80 @@ describe('separarNuevas — lo que llega a una página guardada no se apila (FAS
     expect([...separadas.keys()].sort()).toEqual([...hijas].sort())
     expect(pisadas.length).toBeLessThanOrEqual(1)
     separadas.forEach((p) => expect(Math.hypot(p.x, p.z)).toBeCloseTo(RADIO_PANORAMA, 9))
+  })
+})
+
+describe('separarNuevas — una invitada se coloca mirando las líneas, no el promedio de sus vecinos', () => {
+  const tarea = (id: string) => ({
+    id,
+    tipo: TipoNodo.TAREA,
+    titulo: id,
+    estado: EstadoNodo.ABIERTO,
+  })
+  const enlace = (origenId: string, destinoId: string) => ({
+    id: `${origenId}-${destinoId}`,
+    origenId,
+    destinoId,
+    tipo: TipoConexion.DEPENDE_DE,
+  })
+  const { celda } = medidasEtiqueta(2)
+  const aspecto = celda.ancho / celda.alto
+  /** Un punto de la pantalla desenrollada: `u` metros a lo largo del arco, `v` de altura ya estirada. */
+  const enPantalla = (u: number, v: number) =>
+    enCilindro(u / RADIO_PANORAMA, ALTURA_OJOS + v / aspecto, RADIO_PANORAMA)
+  const aPlano = (p: Posicion) => ({
+    x: anguloDe(p) * RADIO_PANORAMA,
+    y: (p.y - ALTURA_OJOS) * aspecto,
+  })
+
+  it('con dos vecinos a lados opuestos de otra línea, no se sienta encima de ella', () => {
+    // p—q es una línea horizontal; la invitada g depende de n1 (abajo) y n2 (arriba): su promedio cae sobre p—q.
+    const grafoPagina: Grafo = {
+      nodos: ['p', 'q', 'n1', 'n2', 'g'].map(tarea),
+      conexiones: [enlace('p', 'q'), enlace('g', 'n1'), enlace('g', 'n2')],
+    }
+    const fijas = new Map([
+      ['p', enPantalla(-1.5, 0)],
+      ['q', enPantalla(1.5, 0)],
+      ['n1', enPantalla(-1, -1)],
+      ['n2', enPantalla(1, 1)],
+    ])
+    const alPromedio = new Map([['g', enPantalla(0, 0)]])
+    const radios = new Map(grafoPagina.nodos.map(({ id }) => [id, celda.ancho / 2]))
+    const plano = (nuevas: ReadonlyMap<string, Posicion>) =>
+      new Map([...fijas, ...nuevas].map(([id, p]) => [id, aPlano(p)]))
+    const lineas = grafoPagina.conexiones
+
+    const separadas = separarNuevas(grafoPagina, fijas, alPromedio, RADIO_PANORAMA, 2)
+
+    expect(contarTapadas(plano(alPromedio), radios, lineas)).toBeGreaterThan(0)
+    expect(contarTapadas(plano(separadas), radios, lineas)).toBe(0)
+    expect(contarCruces(plano(separadas), lineas)).toBe(0)
+  })
+
+  it('nunca deja el conjunto peor de lo que lo dejó el choque de celdas', () => {
+    const grafoPagina: Grafo = {
+      nodos: ['a', 'b', 'g'].map(tarea),
+      conexiones: [enlace('a', 'b'), enlace('g', 'a')],
+    }
+    const fijas = new Map([
+      ['a', enPantalla(0, 0)],
+      ['b', enPantalla(1.5, 0)],
+    ])
+    const [lejos, cerca] = [enPantalla(0, 0.6), enPantalla(-0.2, 0.6)]
+    const separada = separarNuevas(grafoPagina, fijas, new Map([['g', lejos]]), RADIO_PANORAMA, 2)
+    const separadaOtra = separarNuevas(
+      grafoPagina,
+      fijas,
+      new Map([['g', cerca]]),
+      RADIO_PANORAMA,
+      2,
+    )
+    ;[separada, separadaOtra].forEach((resultado) => {
+      const g = aPlano(resultado.get('g') ?? lejos)
+      const a = aPlano(fijas.get('a') ?? lejos)
+      expect(Math.hypot(g.x - a.x, g.y - a.y)).toBeLessThan(3 * celda.ancho)
+    })
   })
 })
 

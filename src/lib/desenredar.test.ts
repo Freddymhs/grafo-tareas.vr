@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { contarCruces, desenredar, seCruzan, type Lugar, type Punto } from './desenredar'
+import {
+  contarCruces,
+  contarTapadas,
+  desenredar,
+  seCruzan,
+  tapa,
+  type Lugar,
+  type Punto,
+} from './desenredar'
 
 const RADIO = 0.25
 const lugar = (id: string, x: number, y: number, radio = RADIO): Lugar => ({
@@ -90,5 +98,51 @@ describe('desenredar', () => {
       puntos.slice(i + 1).map((q) => Math.hypot(p.x - q.x, p.y - q.y)),
     )
     distancias.forEach((distancia) => expect(distancia).toBeGreaterThanOrEqual(2 * RADIO - 0.011))
+  })
+})
+
+describe('tapa — una línea que pasa sobre la celda de otro nodo', () => {
+  it('pasa por el centro: tapa', () => {
+    expect(tapa({ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 1, y: 0.05 }, RADIO)).toBe(true)
+  })
+
+  it('pasa lejos: no tapa', () => {
+    expect(tapa({ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 1, y: 1 }, RADIO)).toBe(false)
+  })
+
+  it('rozar el borde de la celda no tapa el texto', () => {
+    expect(tapa({ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 1, y: RADIO * 0.95 }, RADIO)).toBe(false)
+  })
+
+  it('un nodo más allá del extremo de la línea no queda tapado', () => {
+    expect(tapa({ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 3, y: 0 }, RADIO)).toBe(false)
+  })
+})
+
+describe('desenredar — líneas sobre etiquetas', () => {
+  const radios = (lugares: readonly Lugar[]) => new Map(lugares.map(({ id, radio }) => [id, radio]))
+  /**
+   * a—b es una línea recta y c está justo encima de ella, sin ningún cruce de por medio; d es un lugar libre. a y b son
+   * más grandes: no cambian de lugar con c ni d, así que solo mudar c abarata algo (acortar la línea no cuenta).
+   */
+  const tapado = [lugar('a', 0, 0, 0.6), lugar('b', 2, 0, 0.6), lugar('c', 1, 0), lugar('d', 1, 1)]
+  const lineas = [linea('a', 'b')]
+
+  it('cuenta la celda que una línea ajena tapa, y no la de sus propios extremos', () => {
+    expect(contarTapadas(posiciones(tapado), radios(tapado), lineas)).toBe(1)
+    expect(contarTapadas(posiciones(tapado), radios(tapado), [linea('a', 'c')])).toBe(0)
+  })
+
+  it('aparta del camino de la línea al nodo que la tapa, aunque no haya ningún cruce', () => {
+    const resultado = desenredar(tapado, lineas)
+    expect(contarCruces(posiciones(tapado), lineas)).toBe(0)
+    expect(contarTapadas(posiciones(tapado), radios(tapado), lineas)).toBe(1)
+    expect(contarTapadas(resultado, radios(tapado), lineas)).toBe(0)
+  })
+
+  it('con tres nodos en fila y la línea del primero al último, el del medio no queda debajo', () => {
+    const fila = [lugar('a', 0, 0, 0.6), lugar('m', 1, 0), lugar('b', 2, 0, 0.6), lugar('x', 1, 1)]
+    const resultado = desenredar(fila, [linea('a', 'b')])
+    expect(contarTapadas(resultado, radios(fila), [linea('a', 'b')])).toBe(0)
   })
 })

@@ -40,9 +40,11 @@ export function rotuloFantasma(
   if (!proyectoDeReferenciaId || proyectoId === proyectoDeReferenciaId) return null
   const entrada = directorio.get(proyectoId)
   if (!entrada) return NOMBRE_OTRO_PROYECTO
+  // Del mismo espacio que el proyecto que se mira, repetir su nombre en cada rótulo es ruido («Mis máquinas» en todos).
+  const delMismoEspacio = directorio.get(proyectoDeReferenciaId)?.espacioId === entrada.espacioId
   const partes = [
     entrada.proyecto,
-    entrada.espacio,
+    ...(delMismoEspacio ? [] : [entrada.espacio]),
     ...(entrada.archivado ? [SUFIJO_ARCHIVADO] : []),
   ]
   return partes.join(SEPARADOR_ROTULO)
