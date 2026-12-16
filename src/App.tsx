@@ -15,6 +15,7 @@ import { FuenteGrafo, leerParametros, type ParametrosPrueba } from './lib/parame
 import { useEstadoVr } from './lib/estado-vr'
 import { type Filtro, filtroAlMostrar } from './lib/filtro'
 import { guardarUltimaVista, leerUltimaVista } from './lib/ultima-vista'
+import { recargarAlActualizar } from './lib/actualizacion'
 import { registrarError } from './lib/registro'
 import { generarGrafo } from './lib/sintetico'
 import { BarraAlcance } from './escena/BarraAlcance'
@@ -49,6 +50,19 @@ const xrStore = createXRStore({
   emulate: false,
   hand: { rayPointer: RAYO_SOLIDO },
   controller: { rayPointer: RAYO_SOLIDO },
+})
+// Siempre la última versión publicada: al activarse un service worker nuevo la página se recarga sola (lib/actualizacion.ts).
+recargarAlActualizar({
+  servicio: 'serviceWorker' in navigator ? navigator.serviceWorker : undefined,
+  recargar: () => window.location.reload(),
+  hayVrAbierto: () => xrStore.getState().session != null,
+  alTerminarVr: (accion) => {
+    const dejarDeEscuchar = xrStore.subscribe((estado) => {
+      if (estado.session != null) return
+      dejarDeEscuchar()
+      accion()
+    })
+  },
 })
 const parametros = leerParametros(window.location.search)
 // `?pagina=` (FASE 15) abre esa HU por su cara real; sin él, la última HU y cara que se vieron en este visor (Freddy,
@@ -206,7 +220,7 @@ function VistaSintetica({ prueba }: { readonly prueba: ParametrosPrueba }) {
 
 /** El grafo real (FASE 6): de la API, una página (una HU) a la vez (FASE 15), con las posiciones guardadas. */
 function VistaApi() {
-  const mapa = useMapaApi(parametros.reordenar, parametros.radio)
+  const mapa = useMapaApi(parametros.reordenar, parametros.radio, parametros.nivel)
   const verCara = useEstadoVr((estado) => estado.verCara)
   const verFiltro = useEstadoVr((estado) => estado.verFiltro)
   const { filtro, filtros } = useFiltroVr()

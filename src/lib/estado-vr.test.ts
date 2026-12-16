@@ -135,12 +135,16 @@ describe('useEstadoVr', () => {
     expect(useEstadoVr.getState().filtro).toBe(Filtro.PENDIENTE)
   })
 
-  it('el botón B recorre solo los filtros del espacio: sin método se salta el 3, sin filtros no cambia (FASE 26)', () => {
+  it('el botón B recorre solo los filtros del espacio: sin método se salta el 3, en Mis máquinas alterna con «solo esta pestaña», sin filtros no cambia (FASE 26)', () => {
     useEstadoVr.getState().verFiltro(Filtro.PENDIENTE)
     useEstadoVr.getState().alternarFiltro(filtrosDelEspacio(false, [{ tieneCiclo: true }]))
     expect(useEstadoVr.getState().filtro).toBe(Filtro.LO_QUE_FRENA)
     useEstadoVr.getState().verFiltro(Filtro.TODO)
     useEstadoVr.getState().alternarFiltro(filtrosDelEspacio(false, [{ tieneCiclo: false }]))
+    expect(useEstadoVr.getState().filtro).toBe(Filtro.SOLO_ESTA_PESTANA)
+    useEstadoVr.getState().alternarFiltro(filtrosDelEspacio(false, [{ tieneCiclo: false }]))
+    expect(useEstadoVr.getState().filtro).toBe(Filtro.TODO)
+    useEstadoVr.getState().alternarFiltro([])
     expect(useEstadoVr.getState().filtro).toBe(Filtro.TODO)
   })
 })

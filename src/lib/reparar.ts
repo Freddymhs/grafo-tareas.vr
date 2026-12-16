@@ -30,6 +30,7 @@ import {
   ROCE_PERMITIDO,
   separarNuevas,
 } from './layout'
+import { acomodarPorNiveles, contextoDeNivel, NIVEL_MAXIMO } from './niveles'
 import { ubicarFaltantes } from './ubicar'
 
 /** Cuántas veces se recorren los nodos con cruces: arreglar uno puede dejar a otro mejor o peor ubicado. */
@@ -277,8 +278,8 @@ export function costoDelAcomodo(
 }
 
 /**
- * En una pestaña grande, el acomodo con zonas (`calcularLayout`, ya reparado) en vez del guardado si cuesta bastante
- * menos. Sin posiciones escritas: se calcula con las conexiones de hoy, venga cada nodo de donde venga.
+ * En una pestaña grande, el acomodo con zonas (`calcularLayout`, ya reparado y pasado por los niveles nuevos) en vez del
+ * guardado si cuesta bastante menos. Sin posiciones escritas: se calcula con las conexiones de hoy, venga cada nodo de donde venga.
  */
 function elegirAcomodo(
   grafo: Grafo,
@@ -287,15 +288,21 @@ function elegirAcomodo(
   radio: number,
   abertura: number,
   lineas: number,
+  hastaNivel: number,
 ): ReadonlyMap<string, Posicion> {
   const propio = soloPropios(grafo, propios)
-  const candidata = repararCrucesPropios(
+  const reparada = repararCrucesPropios(
     propio,
     calcularLayout(propio, radio, abertura, lineas),
     propios,
     radio,
     lineas,
   )
+  const candidata = acomodarPorNiveles(
+    contextoDeNivel(propio, propios, radio, lineas),
+    reparada,
+    hastaNivel,
+  ).posiciones
   const [guardada, nueva] = [
     costoDelAcomodo(grafo, reparadas, propios, radio, lineas),
     costoDelAcomodo(grafo, candidata, propios, radio, lineas),
@@ -307,7 +314,8 @@ function elegirAcomodo(
  * Lo que se hace al cargar una página: repara los cruces entre propios y, si movió alguno, vuelve a ubicar a los
  * atenuados (los que no son propios) junto a los propios ya definitivos, para que sus líneas sigan sanas. Los propios
  * mandan: nunca se mueven por un atenuado. Con `reacomodar` y una pestaña grande, antes prueba el acomodo con zonas y se
- * queda con el más barato (`elegirAcomodo`). Devuelve todas las posiciones.
+ * queda con el más barato (`elegirAcomodo`). Tras reparar los cruces (nivel 3) aplica los niveles nuevos hasta `hastaNivel`
+ * (`niveles.ts`). Devuelve todas las posiciones.
  */
 export function repararYReubicar(
   grafo: Grafo,
@@ -317,11 +325,16 @@ export function repararYReubicar(
   abertura: number,
   lineas: number,
   reacomodar: boolean = false,
+  hastaNivel: number = NIVEL_MAXIMO,
 ): ReadonlyMap<string, Posicion> {
-  const reparadas = repararCrucesPropios(grafo, posiciones, propios, radio, lineas)
+  const { posiciones: reparadas } = acomodarPorNiveles(
+    contextoDeNivel(grafo, propios, radio, lineas),
+    repararCrucesPropios(grafo, posiciones, propios, radio, lineas),
+    hastaNivel,
+  )
   const elegidas =
     reacomodar && propios.size >= NODOS_MINIMOS_PARA_ZONAS
-      ? elegirAcomodo(grafo, reparadas, propios, radio, abertura, lineas)
+      ? elegirAcomodo(grafo, reparadas, propios, radio, abertura, lineas, hastaNivel)
       : reparadas
   const huboCambios = [...propios].some((id) => elegidas.get(id) !== posiciones.get(id))
   if (!huboCambios) return posiciones

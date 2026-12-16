@@ -12,6 +12,7 @@ export const Filtro = {
   PENDIENTE: 'pendiente',
   SIN_TRAMITES: 'sin-tramites',
   LO_QUE_FRENA: 'lo-que-frena',
+  SOLO_ESTA_PESTANA: 'solo-esta-pestana',
 } as const
 export type Filtro = (typeof Filtro)[keyof typeof Filtro]
 
@@ -28,6 +29,11 @@ const POR_NUMERO: Readonly<Record<number, Filtro>> = {
   3: Filtro.SIN_TRAMITES,
   4: Filtro.LO_QUE_FRENA,
 }
+/** En Mis máquinas nada está pendiente: el 2 deja solo lo de la pestaña (Freddy, 2026-12-16). */
+const POR_NUMERO_SIN_CICLO: Readonly<Record<number, Filtro>> = {
+  1: Filtro.TODO,
+  2: Filtro.SOLO_ESTA_PESTANA,
+}
 /** Los filtros de un espacio con método, en el orden en que los recorre el botón B; también los nombres de `?filtro=`. */
 const DEL_METODO: readonly Filtro[] = [
   Filtro.TODO,
@@ -37,19 +43,22 @@ const DEL_METODO: readonly Filtro[] = [
 ]
 /** Sin método no hay trámites de cierre en Azure: el 3 no existe. */
 const CON_CICLO: readonly Filtro[] = [Filtro.TODO, Filtro.PENDIENTE, Filtro.LO_QUE_FRENA]
-/** Sin método y sin tipos con ciclo nada está pendiente ni cerrado: no hay filtros. */
-const NINGUNO: readonly Filtro[] = []
+/** Sin método y sin tipos con ciclo nada está pendiente ni cerrado: solo se elige ver todo o solo esta pestaña. */
+const SIN_METODO_NI_CICLO: readonly Filtro[] = [Filtro.TODO, Filtro.SOLO_ESTA_PESTANA]
+/** Todos los nombres que acepta `?filtro=`. */
+const NOMBRADOS: readonly Filtro[] = [...DEL_METODO, Filtro.SOLO_ESTA_PESTANA]
 
 /**
  * Qué filtros tiene un espacio (FASE 26, D3): con método, los cuatro; sin método, 1, 2 y 4 si algún tipo tiene ciclo, y
- * ninguno si no (Mis máquinas). La única fuente de la regla: la consultan los dedos, el botón B y la leyenda.
+ * si no (Mis máquinas), 1 y 2 «solo esta pestaña». La única fuente de la regla: la consultan los dedos, el botón B y la
+ * leyenda.
  */
 export function filtrosDelEspacio(
   conMetodo: boolean,
   tipos: readonly Pick<TipoNodoResponseDto, 'tieneCiclo'>[],
 ): readonly Filtro[] {
   if (conMetodo) return DEL_METODO
-  return tipos.some(({ tieneCiclo }) => tieneCiclo) ? CON_CICLO : NINGUNO
+  return tipos.some(({ tieneCiclo }) => tieneCiclo) ? CON_CICLO : SIN_METODO_NI_CICLO
 }
 
 /** El filtro que se aplica: el puesto si el espacio lo tiene; si no, «todo» (el puesto vuelve al volver a su espacio). */
@@ -64,6 +73,7 @@ export const TEXTO_DEL_FILTRO: Readonly<Record<Filtro, string | null>> = {
   [Filtro.SIN_TRAMITES]: 'filtro 3 · pendiente sin trámites (1 = todo)',
   // «Lo que frena» no se entendía en el visor (Freddy, 2026-10-19): se ven solo las dudas y esperas que bloquean algo.
   [Filtro.LO_QUE_FRENA]: 'filtro 4 · solo bloqueantes (1 = todo)',
+  [Filtro.SOLO_ESTA_PESTANA]: 'filtro 2 · solo esta pestaña (1 = todo)',
 }
 /**
  * Lo que frena lo dice la API (`frenan` de la página, C1): la duda, a quién espera y también el TRABAJO del que otro
@@ -87,13 +97,14 @@ export function filtroAlMostrar(
   actual: Filtro,
   filtros: readonly Filtro[],
 ): Filtro | null {
-  const pedido = POR_NUMERO[numero]
+  const numeros = filtros.includes(Filtro.SOLO_ESTA_PESTANA) ? POR_NUMERO_SIN_CICLO : POR_NUMERO
+  const pedido = numeros[numero]
   if (pedido === undefined || !filtros.includes(pedido)) return null
   return pedido === actual ? Filtro.TODO : pedido
 }
 
 export function filtroDeTexto(texto: string | null): Filtro {
-  return DEL_METODO.find((filtro) => filtro === texto) ?? Filtro.TODO
+  return NOMBRADOS.find((filtro) => filtro === texto) ?? Filtro.TODO
 }
 
 /** El botón B: el filtro siguiente del espacio, dando la vuelta. Uno que el espacio no tiene cuenta como «todo». */
@@ -117,13 +128,19 @@ export function pendientes(nodos: readonly Nodo[]): ReadonlySet<string> {
   )
 }
 
-/** Lo que cada filtro deja encendido; `null` con «todo»: no se apaga nada. `frenan`: el de la página (API). */
+/**
+ * Lo que cada filtro deja encendido; `null` con «todo»: no se apaga nada. `frenan`: el de la página (API). «Solo esta
+ * pestaña» deja todo lo propio, también lo cerrado, y apaga los nodos de otras pestañas (los fantasmas).
+ */
 export function encendidosPor(
   filtro: Filtro,
   nodos: readonly Nodo[],
   frenan: ReadonlySet<string> | null = null,
 ): ReadonlySet<string> | null {
   if (filtro === Filtro.TODO) return null
+  if (filtro === Filtro.SOLO_ESTA_PESTANA) {
+    return new Set(nodos.filter(({ fantasma }) => !fantasma).map(({ id }) => id))
+  }
   if (filtro === Filtro.PENDIENTE) return pendientes(nodos)
   if (filtro === Filtro.LO_QUE_FRENA) {
     const frena = ({ id, tipo }: Nodo) =>
@@ -182,4 +199,22 @@ export function hilosDelFiltro(
       ? conPendiente.has(origenId)
       : pendientes.has(origenId) && pendientes.has(destinoId)
   return new Set(conexiones.filter(encendido).map(({ id }) => id))
+}
+
+/**
+ * Los hilos que deja encendidos el filtro puesto. «Solo esta pestaña»: los que tienen las dos puntas en ella; uno hacia
+ * un nodo de otra pestaña se apaga aunque sea de pertenencia (`hilosDelFiltro` lo dejaría, colgando de un nodo oculto).
+ * Los demás filtros siguen con la regla de lo pendiente.
+ */
+export function hilosEncendidosPor(
+  filtro: Filtro,
+  conexiones: readonly Hilo[],
+  encendidos: ReadonlySet<string>,
+): ReadonlySet<string> {
+  if (filtro !== Filtro.SOLO_ESTA_PESTANA) return hilosDelFiltro(conexiones, encendidos)
+  return new Set(
+    conexiones
+      .filter(({ origenId, destinoId }) => encendidos.has(origenId) && encendidos.has(destinoId))
+      .map(({ id }) => id),
+  )
 }

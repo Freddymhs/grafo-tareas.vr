@@ -16,6 +16,8 @@ export interface PedidoReparacion {
   readonly lineas: number
   /** Probar también el acomodo con zonas y quedarse con el más barato (solo si aún no se evaluó este estado). */
   readonly reacomodar: boolean
+  /** Hasta qué nivel de orden se acomoda (`niveles.ts`): 3 es solo reparar cruces. */
+  readonly hastaNivel: number
 }
 
 export type RespuestaReparacion = PosicionesPlanas
@@ -30,6 +32,7 @@ self.onmessage = ({ data }: MessageEvent<PedidoReparacion>) => {
       data.abertura,
       data.lineas,
       data.reacomodar,
+      data.hastaNivel,
     ),
   ]
   self.postMessage(respuesta)

@@ -9,6 +9,7 @@ import {
   filtroVigente,
   filtrosDelEspacio,
   hilosDelFiltro,
+  hilosEncendidosPor,
   pendientes,
   siguienteFiltro,
 } from './filtro'
@@ -54,9 +55,9 @@ describe('filtrosDelEspacio — qué filtros tiene cada espacio (FASE 26, D3)', 
     expect(CON_CICLO).toEqual([Filtro.TODO, Filtro.PENDIENTE, Filtro.LO_QUE_FRENA])
   })
 
-  it('sin método y sin ningún tipo con ciclo (Mis máquinas): ninguno', () => {
-    expect(SIN_CICLO).toEqual([])
-    expect(filtrosDelEspacio(false, [])).toEqual([])
+  it('sin método y sin ningún tipo con ciclo (Mis máquinas): todo y «solo esta pestaña»', () => {
+    expect(SIN_CICLO).toEqual([Filtro.TODO, Filtro.SOLO_ESTA_PESTANA])
+    expect(filtrosDelEspacio(false, [])).toEqual([Filtro.TODO, Filtro.SOLO_ESTA_PESTANA])
   })
 })
 
@@ -89,11 +90,19 @@ describe('filtroAlMostrar — los dedos de la mano derecha eligen el filtro (Fre
     expect(filtroAlMostrar(3, Filtro.TODO, CON_CICLO)).toBeNull()
     expect(filtroAlMostrar(4, Filtro.TODO, CON_CICLO)).toBe(Filtro.LO_QUE_FRENA)
     expect([1, 2, 3, 4].map((n) => filtroAlMostrar(n, Filtro.TODO, SIN_CICLO))).toEqual([
-      null,
-      null,
+      Filtro.TODO,
+      Filtro.SOLO_ESTA_PESTANA,
       null,
       null,
     ])
+  })
+
+  it('en Mis máquinas el 2 es «solo esta pestaña» y repetirlo lo apaga; en los demás espacios el 2 sigue siendo pendiente', () => {
+    expect(filtroAlMostrar(2, Filtro.TODO, SIN_CICLO)).toBe(Filtro.SOLO_ESTA_PESTANA)
+    expect(filtroAlMostrar(2, Filtro.SOLO_ESTA_PESTANA, SIN_CICLO)).toBe(Filtro.TODO)
+    expect(filtroAlMostrar(1, Filtro.SOLO_ESTA_PESTANA, SIN_CICLO)).toBe(Filtro.TODO)
+    expect(filtroAlMostrar(2, Filtro.TODO, CON_CICLO)).toBe(Filtro.PENDIENTE)
+    expect(filtroAlMostrar(2, Filtro.TODO, DEL_METODO)).toBe(Filtro.PENDIENTE)
   })
 })
 
@@ -115,8 +124,11 @@ describe('siguienteFiltro — el botón B recorre los filtros del espacio', () =
     expect(siguienteFiltro(Filtro.SIN_TRAMITES, CON_CICLO)).toBe(Filtro.PENDIENTE)
   })
 
-  it('sin filtros (Mis máquinas), el botón B no hace nada: queda en «todo»', () => {
-    expect(siguienteFiltro(Filtro.TODO, SIN_CICLO)).toBe(Filtro.TODO)
+  it('en Mis máquinas el botón B alterna entre todo y «solo esta pestaña»; sin ningún filtro, queda en «todo»', () => {
+    expect(siguienteFiltro(Filtro.TODO, SIN_CICLO)).toBe(Filtro.SOLO_ESTA_PESTANA)
+    expect(siguienteFiltro(Filtro.SOLO_ESTA_PESTANA, SIN_CICLO)).toBe(Filtro.TODO)
+    expect(siguienteFiltro(Filtro.TODO, [])).toBe(Filtro.TODO)
+    expect(filtroDeTexto('solo-esta-pestana')).toBe(Filtro.SOLO_ESTA_PESTANA)
   })
 })
 
@@ -171,6 +183,40 @@ describe('encendidosPor — el filtro 4 deja solo lo que frena (Freddy, 2026-10-
       'hu',
       'para-decir',
     ])
+  })
+})
+
+describe('«solo esta pestaña» — deja encendido lo propio y apaga los nodos de otras pestañas, con sus líneas (Freddy, 2026-12-16)', () => {
+  const nodos = [
+    nodo('propio-a'),
+    nodo('propio-b', { estado: EstadoNodo.CERRADO }),
+    nodo('de-otra-pestana', { fantasma: 'ThinkPad · Mis máquinas' }),
+  ]
+  const { BLOQUEADA_POR, PERTENECE_A } = TipoConexion
+  const conexiones = [
+    { id: 'a-b', origenId: 'propio-a', destinoId: 'propio-b', tipo: PERTENECE_A },
+    { id: 'a-otra', origenId: 'propio-a', destinoId: 'de-otra-pestana', tipo: BLOQUEADA_POR },
+    { id: 'otra-b', origenId: 'de-otra-pestana', destinoId: 'propio-b', tipo: PERTENECE_A },
+    { id: 'a-en-otra', origenId: 'propio-a', destinoId: 'de-otra-pestana', tipo: PERTENECE_A },
+  ]
+
+  it('los nodos que quedan son los propios, también los cerrados: no es un filtro de pendiente', () => {
+    const encendidos = encendidosPor(Filtro.SOLO_ESTA_PESTANA, nodos)
+    expect([...(encendidos ?? [])].sort()).toEqual(['propio-a', 'propio-b'])
+  })
+
+  it('las líneas que quedan son las que tienen las dos puntas en la pestaña: ninguna toca a un nodo de otra', () => {
+    const encendidos = encendidosPor(Filtro.SOLO_ESTA_PESTANA, nodos) ?? new Set<string>()
+    expect([...hilosEncendidosPor(Filtro.SOLO_ESTA_PESTANA, conexiones, encendidos)]).toEqual([
+      'a-b',
+    ])
+  })
+
+  it('los filtros de pendiente siguen con su regla de siempre', () => {
+    const pendientesDeLaPagina = new Set(['propio-a'])
+    expect(hilosEncendidosPor(Filtro.PENDIENTE, conexiones, pendientesDeLaPagina)).toEqual(
+      hilosDelFiltro(conexiones, pendientesDeLaPagina),
+    )
   })
 })
 

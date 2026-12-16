@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { EstadoNodo, TipoConexion, TipoNodo, type Grafo, type Posicion } from './dominio'
-import { huellaDelAcomodo, leerEvaluados, marcarEvaluados } from './acomodo-evaluado'
+import {
+  huellaDelAcomodo,
+  leerEvaluados,
+  marcarEvaluados,
+  VERSION_DEL_ACOMODO,
+} from './acomodo-evaluado'
+import { NIVEL_MAXIMO } from './niveles'
 
 const nodo = (id: string) => ({ id, tipo: TipoNodo.TAREA, titulo: id, estado: EstadoNodo.ABIERTO })
 const grafo: Grafo = {
@@ -28,6 +34,10 @@ const almacen = () => {
 
 describe('huellaDelAcomodo — la firma de lo que se acomodó', () => {
   const base = huellaDelAcomodo(grafo, posiciones, propios)
+
+  it('lleva la versión del cálculo y el nivel más alto: sumar un nivel invalida lo ya evaluado', () => {
+    expect(base.startsWith(`${VERSION_DEL_ACOMODO}.${NIVEL_MAXIMO}:`)).toBe(true)
+  })
 
   it('es la misma para el mismo estado', () => {
     expect(huellaDelAcomodo(grafo, new Map(posiciones), new Set(['b', 'a']))).toBe(base)

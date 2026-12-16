@@ -52,6 +52,7 @@ import {
   sinPadre,
 } from '../lib/paginas'
 import { marcasDelPlan, vistaDelPlan, type MarcaDelPlan } from '../lib/plan'
+import { contextoDeNivel, hayNivelesPendientes, NIVEL_MAXIMO } from '../lib/niveles'
 import { hayCrucesPropios, nodosMovidos } from '../lib/reparar'
 import type { PedidoReparacion } from '../lib/reparar.worker'
 import { ubicarFaltantes } from '../lib/ubicar'
@@ -103,7 +104,11 @@ const SIN_GUARDADAS: ReadonlyMap<string, Posicion> = new Map()
 const NINGUNO: ReadonlySet<string> = new Set()
 const SIN_MARCAS: ReadonlyMap<string, MarcaDelPlan> = new Map()
 
-export function useMapaApi(reordenar = false, radio = RADIO_PANORAMA): EstadoMapa {
+export function useMapaApi(
+  reordenar = false,
+  radio = RADIO_PANORAMA,
+  nivelPedido = NIVEL_MAXIMO,
+): EstadoMapa {
   const indicePedido = useEstadoVr((estado) => estado.libro)
   const caraPedida = useEstadoVr((estado) => estado.cara)
   const espacioPedido = useEstadoVr((estado) => estado.espacioId)
@@ -281,7 +286,8 @@ export function useMapaApi(reordenar = false, radio = RADIO_PANORAMA): EstadoMap
       new Set((grafoPagina?.nodos ?? []).filter(({ fantasma }) => !fantasma).map(({ id }) => id)),
     [grafoPagina],
   )
-  // Una pestaña grande con cruces también se prueba con el acomodo de zonas, una vez por estado (`acomodo-evaluado.ts`).
+  // Una pestaña grande con cruces también se prueba con el acomodo de zonas, y los niveles de orden se aplican: una vez
+  // por estado (`acomodo-evaluado.ts`).
   const huellaCargada = useMemo(
     () =>
       grafoPagina && ubicacionBase
@@ -289,14 +295,30 @@ export function useMapaApi(reordenar = false, radio = RADIO_PANORAMA): EstadoMap
         : null,
     [grafoPagina, ubicacionBase, propios],
   )
+  // Un solo ordenamiento para todo el contenido: los niveles valen igual en cada espacio (`?nivel=` solo sirve para compararlos).
+  const hastaNivel = nivelPedido
   const pedidoReparacion = useMemo<PedidoReparacion | null>(() => {
     if (!grafoPagina || !ubicacionBase) return null
-    if (!hayCrucesPropios(grafoPagina, ubicacionBase.posiciones, propios, radio, lineasPorEspacio))
-      return null
+    const hayCruces = hayCrucesPropios(
+      grafoPagina,
+      ubicacionBase.posiciones,
+      propios,
+      radio,
+      lineasPorEspacio,
+    )
+    const yaEvaluado =
+      huellaCargada !== null && leerEvaluados(almacenDelNavegador()).includes(huellaCargada)
+    // Lo que ya se evaluó con este cálculo no se vuelve a mandar: los niveles cuestan segundos en el visor.
+    const hayNiveles =
+      !yaEvaluado &&
+      hayNivelesPendientes(
+        contextoDeNivel(grafoPagina, propios, radio, lineasPorEspacio),
+        ubicacionBase.posiciones,
+        hastaNivel,
+      )
+    if (!hayCruces && !hayNiveles) return null
     const reacomodar =
-      huellaCargada !== null &&
-      propios.size >= NODOS_MINIMOS_PARA_ZONAS &&
-      !leerEvaluados(almacenDelNavegador()).includes(huellaCargada)
+      hayCruces && huellaCargada !== null && propios.size >= NODOS_MINIMOS_PARA_ZONAS && !yaEvaluado
     return {
       grafo: grafoPagina,
       posiciones: [...ubicacionBase.posiciones],
@@ -305,11 +327,21 @@ export function useMapaApi(reordenar = false, radio = RADIO_PANORAMA): EstadoMap
       abertura,
       lineas: lineasPorEspacio,
       reacomodar,
+      hastaNivel,
     }
-  }, [grafoPagina, ubicacionBase, propios, radio, abertura, lineasPorEspacio, huellaCargada])
+  }, [
+    grafoPagina,
+    ubicacionBase,
+    propios,
+    radio,
+    abertura,
+    lineasPorEspacio,
+    huellaCargada,
+    hastaNivel,
+  ])
   const reparacion = useReparacion(pedidoReparacion)
   useEffect(() => {
-    if (!grafoPagina || !huellaCargada || !pedidoReparacion?.reacomodar) return
+    if (!grafoPagina || !huellaCargada || !pedidoReparacion) return
     if (reparacion.pendiente || !reparacion.posiciones) return
     const huellaFinal = huellaDelAcomodo(grafoPagina, reparacion.posiciones, propios)
     marcarEvaluados(almacenDelNavegador(), [huellaCargada, huellaFinal])

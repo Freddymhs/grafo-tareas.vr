@@ -3,6 +3,7 @@ import { NODOS_PRUEBA, SEMILLA_PRUEBA } from './constants/grafo'
 import { RADIO_PANORAMA } from './layout'
 import { FuenteGrafo, ModoEtiquetas, leerParametros } from './parametros'
 import { Filtro } from './filtro'
+import { NIVEL_MAXIMO, NIVEL_REPARAR } from './niveles'
 
 describe('leerParametros', () => {
   it('sin query, el grafo real de la API', () => {
@@ -11,6 +12,7 @@ describe('leerParametros', () => {
       nodos: NODOS_PRUEBA,
       semilla: SEMILLA_PRUEBA,
       reordenar: false,
+      nivel: NIVEL_MAXIMO,
       radio: RADIO_PANORAMA,
       etiquetas: ModoEtiquetas.TODAS,
       pagina: null,
@@ -27,6 +29,7 @@ describe('leerParametros', () => {
       nodos: 300,
       semilla: 7,
       reordenar: false,
+      nivel: NIVEL_MAXIMO,
       radio: RADIO_PANORAMA,
       etiquetas: ModoEtiquetas.CERCANAS,
       pagina: null,
@@ -48,6 +51,15 @@ describe('leerParametros', () => {
   it('`?reordenar` recalcula el mapa entero con las conexiones de hoy (FASE 13); sin él, las posiciones guardadas mandan', () => {
     expect(leerParametros('?reordenar').reordenar).toBe(true)
     expect(leerParametros('').reordenar).toBe(false)
+  })
+
+  it('`?nivel=` acomoda hasta ese nivel de orden; sin él o fuera de rango, todos', () => {
+    expect(leerParametros('?nivel=3').nivel).toBe(NIVEL_REPARAR)
+    expect(leerParametros('?nivel=1').nivel).toBe(1)
+    expect(leerParametros('').nivel).toBe(NIVEL_MAXIMO)
+    expect(leerParametros('?nivel=99').nivel).toBe(NIVEL_MAXIMO)
+    expect(leerParametros('?nivel=abc').nivel).toBe(NIVEL_MAXIMO)
+    expect(leerParametros('?nivel=0').nivel).toBe(1)
   })
 
   it('`?radio=` calibra la distancia de la pantalla curva (FASE 15); fuera de rango, la de siempre', () => {

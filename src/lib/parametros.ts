@@ -1,6 +1,7 @@
 import { NODOS_PRUEBA, SEMILLA_PRUEBA } from './constants/grafo'
 import { RADIO_PANORAMA } from './layout'
 import { type Filtro, filtroDeTexto } from './filtro'
+import { NIVEL_MAXIMO } from './niveles'
 
 const NODOS_MINIMO = 30
 const NODOS_MAXIMO = 2000
@@ -37,6 +38,8 @@ export interface ParametrosPrueba {
   readonly etiquetas: ModoEtiquetas
   /** En qué HU arranca (FASE 15); `null` = no se pidió y manda la última que se vio (`ultima-vista.ts`). */
   readonly pagina: number | null
+  /** `?nivel=N`: acomoda hasta ese nivel de orden (`niveles.ts`; 3 = solo reparar cruces) para comparar qué hizo cada uno. */
+  readonly nivel: number
   /** `?filtro=pendiente|sin-tramites` (FASE 17): arranca con ese lente puesto; después lo cambian los dedos o el botón B. */
   readonly filtro: Filtro
   /** `?depurar`: el gesto de la pelota deja lo que mide de la mano en `window.__gestoPelota` (calibrarlo con Freddy). */
@@ -85,6 +88,7 @@ export function leerParametros(busqueda: string): ParametrosPrueba {
         ? ModoEtiquetas.CERCANAS
         : ModoEtiquetas.TODAS,
     pagina: query.has('pagina') ? Math.max(0, entero(query.get('pagina'), 0)) : null,
+    nivel: Math.min(NIVEL_MAXIMO, Math.max(1, entero(query.get('nivel'), NIVEL_MAXIMO))),
     filtro: filtroDeTexto(query.get('filtro')),
     depurar: query.has('depurar'),
     espacio: query.get('espacio') || null,

@@ -1,14 +1,15 @@
 // FPS visibles DENTRO del visor (FASE 1, tarea 5): r3f-perf es un overlay HTML y en VR no se ve.
-// Un texto que sigue a la cabeza, abajo a la izquierda del campo de visión, actualizado una vez por segundo.
+// Un texto que flota en el mundo, debajo de la banda del grafo y delante de donde mira la cabeza (solo cuenta su giro,
+// no su inclinación): pegado a la cabeza tapaba nodos al mirar la parte baja del grafo. Actualizado una vez por segundo.
 
 import { Text } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import { useRef, useState } from 'react'
 import { Group, Vector3 } from 'three'
+import { lugarDelMedidor, TAMANO_DEL_TEXTO_DEL_MEDIDOR } from '../lib/medidor'
 
 const SEGUNDOS_VENTANA = 1
-const DELANTE = new Vector3(-0.25, -0.2, -0.8)
-const TAMANO = 0.025
+const HACIA_ADELANTE = new Vector3(0, 0, -1)
 const FPS_OBJETIVO = 72
 const COLOR_OK = '#86efac'
 const COLOR_BAJO = '#fca5a5'
@@ -21,6 +22,7 @@ interface Props {
 export function Medidor({ nodos, conexiones }: Props) {
   const grupo = useRef<Group>(null)
   const ventana = useRef({ inicio: 0, frames: 0 })
+  const mirada = useRef(new Vector3())
   const [fps, setFps] = useState(0)
 
   useFrame(({ camera, clock }) => {
@@ -32,14 +34,20 @@ export function Medidor({ nodos, conexiones }: Props) {
       ventana.current = { inicio: clock.elapsedTime, frames: 0 }
     }
     if (grupo.current) {
-      grupo.current.position.copy(DELANTE).applyQuaternion(camera.quaternion).add(camera.position)
+      mirada.current.copy(HACIA_ADELANTE).applyQuaternion(camera.quaternion)
+      const { x, y, z } = lugarDelMedidor(camera.position, mirada.current)
+      grupo.current.position.set(x, y, z)
       grupo.current.quaternion.copy(camera.quaternion)
     }
   })
 
   return (
     <group ref={grupo}>
-      <Text fontSize={TAMANO} color={fps >= FPS_OBJETIVO ? COLOR_OK : COLOR_BAJO} anchorX="left">
+      <Text
+        fontSize={TAMANO_DEL_TEXTO_DEL_MEDIDOR}
+        color={fps >= FPS_OBJETIVO ? COLOR_OK : COLOR_BAJO}
+        anchorX="left"
+      >
         {`${fps} FPS · ${nodos} nodos · ${conexiones} aristas`}
       </Text>
     </group>

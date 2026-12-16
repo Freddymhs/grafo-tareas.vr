@@ -2,11 +2,16 @@
 // y el resultado es el mismo mientras el estado sea el mismo: se recuerda en el navegador para no repetirlo en cada carga.
 // Es una comodidad de este visor, no un dato del grafo: si el navegador no deja guardar, simplemente se prueba otra vez.
 import type { Grafo, Posicion } from './dominio'
+import { NIVEL_MAXIMO } from './niveles'
 import { registrarError } from './registro'
 
 const CLAVE = 'grafo-tareas.vr.acomodo-evaluado'
-/** Subirlo cuando cambie el cálculo del acomodo: lo evaluado con el anterior ya no vale. */
-export const VERSION_DEL_ACOMODO = 1
+/**
+ * Subirlo cuando cambie el cálculo de un nivel que ya existe: lo evaluado con el anterior ya no vale. Sumar un nivel nuevo
+ * no hace falta: la huella lleva `NIVEL_MAXIMO` y lo evaluado antes deja de coincidir solo (el 2026-12-16 el nivel 5 no corrió
+ * en el Quest porque Perfiles ya figuraba evaluada con los cuatro anteriores).
+ */
+export const VERSION_DEL_ACOMODO = 3
 /** Cuántos estados se recuerdan: los más recientes (cada pestaña deja uno o dos). */
 const MAXIMO_RECORDADOS = 60
 /** Las posiciones entran a la huella al milímetro: la API las devuelve con más decimales de los que se ven. */
@@ -32,7 +37,7 @@ export function huellaDelAcomodo(
     .filter(({ origenId, destinoId }) => propios.has(origenId) && propios.has(destinoId))
     .map(({ origenId, destinoId }) => `${origenId}>${destinoId}`)
     .toSorted()
-  return `${VERSION_DEL_ACOMODO}:${hashDeTexto([...nodos, '|', ...lineas].join(';'))}`
+  return `${VERSION_DEL_ACOMODO}.${NIVEL_MAXIMO}:${hashDeTexto([...nodos, '|', ...lineas].join(';'))}`
 }
 
 /** El navegador del visor, o `undefined` si no deja guardar (modo privado). */

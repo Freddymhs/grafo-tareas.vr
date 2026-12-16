@@ -4,6 +4,7 @@ import { contarCruces } from './desenredar'
 import { EstadoNodo, TipoConexion, TipoNodo, type Grafo, type Posicion } from './dominio'
 import { ALTURA_OJOS, RADIO_PANORAMA, anguloDe, enCilindro } from './layout'
 import { aberturaPara } from './layout'
+import { NIVEL_REPARAR } from './niveles'
 import {
   costoDelAcomodo,
   hayCrucesPropios,
@@ -263,5 +264,55 @@ describe('al cargar una pestaña grande: reacomodar con zonas si cuesta claramen
       false,
     )
     expect([...con].toSorted()).toEqual([...sin].toSorted())
+  })
+})
+
+describe('al cargar: los niveles de orden después de reparar los cruces', () => {
+  // «padre» cuelga de «otro» (que sigue en «mas») y tiene dos hojas en lados opuestos: sin cruces, pero abiertas.
+  const grafo: Grafo = {
+    nodos: ['padre', 'otro', 'mas', 'h0', 'h1'].map(tarea),
+    conexiones: [
+      enlace('padre', 'otro'),
+      enlace('otro', 'mas'),
+      enlace('h0', 'padre'),
+      enlace('h1', 'padre'),
+    ],
+  }
+  const propios = new Set(grafo.nodos.map(({ id }) => id))
+  const abertura = aberturaPara(grafo.nodos.length, RADIO_PANORAMA)
+  const abiertas = new Map([
+    ['padre', enPantalla(0, 0)],
+    ['otro', enPantalla(0, 1)],
+    ['mas', enPantalla(0, 1.8)],
+    ['h0', enPantalla(-0.6, 0.1)],
+    ['h1', enPantalla(0.6, -0.1)],
+  ])
+  const distanciaEntreHojas = (posiciones: ReadonlyMap<string, Posicion>) => {
+    const [a, b] = [
+      aPlano(posiciones.get('h0') as Posicion),
+      aPlano(posiciones.get('h1') as Posicion),
+    ]
+    return Math.hypot(a.x - b.x, a.y - b.y)
+  }
+
+  it('sin cruces, junta las hojas abiertas de un padre', () => {
+    expect(crucesEntre(grafo, abiertas, propios)).toBe(0)
+    const resultado = repararYReubicar(grafo, abiertas, propios, RADIO_PANORAMA, abertura, LINEAS)
+    expect(distanciaEntreHojas(resultado)).toBeLessThan(distanciaEntreHojas(abiertas) / 2)
+    expect(crucesEntre(grafo, resultado, propios)).toBe(0)
+  })
+
+  it('con `hastaNivel` en 3 (reparar cruces) las deja donde estaban', () => {
+    const resultado = repararYReubicar(
+      grafo,
+      abiertas,
+      propios,
+      RADIO_PANORAMA,
+      abertura,
+      LINEAS,
+      false,
+      NIVEL_REPARAR,
+    )
+    expect(resultado).toBe(abiertas)
   })
 })

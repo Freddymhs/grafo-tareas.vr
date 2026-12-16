@@ -27,7 +27,7 @@ import { Medidor } from './Medidor'
 import { Nodos } from './Nodos'
 import { Pulsos } from './Pulsos'
 import { useEstadoVr } from '../lib/estado-vr'
-import { Filtro, encendidosPor, familiaFiltrada, hilosDelFiltro } from '../lib/filtro'
+import { Filtro, encendidosPor, familiaFiltrada, hilosEncendidosPor } from '../lib/filtro'
 import { ModoEtiquetas } from '../lib/parametros'
 import type { MarcaDelPlan } from '../lib/plan'
 import { PanelAcciones } from './PanelAcciones'
@@ -142,7 +142,8 @@ export function Grafo({
   )
   const { deLaFamilia, fueraDeLaFamilia } = useMemo(() => {
     // Con una selección, las dos puntas en su familia; con el filtro, los hilos que llevan a algo pendiente.
-    const delFiltro = porFiltro && iluminados ? hilosDelFiltro(grafo.conexiones, iluminados) : null
+    const delFiltro =
+      porFiltro && iluminados ? hilosEncendidosPor(filtro, grafo.conexiones, iluminados) : null
     const adentro = (conexion: { id: string; origenId: string; destinoId: string }) =>
       delFiltro
         ? delFiltro.has(conexion.id)
@@ -153,7 +154,7 @@ export function Grafo({
       deLaFamilia: grafo.conexiones.filter(adentro),
       fueraDeLaFamilia: grafo.conexiones.filter((c) => !adentro(c)),
     }
-  }, [grafo, iluminados, porFiltro])
+  }, [grafo, iluminados, porFiltro, filtro])
   // El pulso sigue a lo que se ve: con un filtro o una selección, solo late en lo encendido (Freddy, 26-10: «no obedecen
   // a los filtros»).
   const relacionesIluminadas = useMemo(
@@ -178,10 +179,12 @@ export function Grafo({
   // Una pieza ya tomada no lleva esfera: queda su número, su etiqueta y sus líneas, como un hueco en su línea del plan.
   // Se lee «ya salió» sin cortar el camino (Freddy, 26-10: «ocultar la pelotita y ya»).
   const esferas = nodosVisibles.filter(({ tomada }) => !tomada)
+  // El contador dice lo que se ve: con un filtro puesto, sin lo oculto.
+  const conexionesVisibles = ocultos ? deLaFamilia.length : grafo.conexiones.length
 
   return (
     <>
-      <Medidor nodos={grafo.nodos.length} conexiones={grafo.conexiones.length} />
+      <Medidor nodos={nodosVisibles.length} conexiones={conexionesVisibles} />
       {posiciones ? (
         <>
           <Nodos
